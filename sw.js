@@ -21,13 +21,17 @@ self.addEventListener('message', (e) => {
   }, { highWaterMark: 1 });
   pending.set(id, { stream, name, size });
   setTimeout(() => pending.delete(id), 60000);
+  port.postMessage('ready');   // tells the page the download is registered
 });
 
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (!u.pathname.startsWith('/_dl/')) return;
   const id = u.pathname.slice(5), entry = pending.get(id);
-  if (!entry) return;
+  if (!entry) {   // never fall through to the network, github pages would answer with its 404 page
+    e.respondWith(new Response('This download expired. Go back to PetaBox and start it again.', { status: 410, headers: { 'Content-Type': 'text/plain' } }));
+    return;
+  }
   pending.delete(id);
   e.respondWith(new Response(entry.stream, {
     headers: {
