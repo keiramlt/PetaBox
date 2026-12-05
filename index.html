@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PetaBox</title>
 <!-- github pages can't send headers, so the content security policy goes here. if you change the api address, change it here too -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://kei.mt http://localhost:3000; frame-src https://challenges.cloudflare.com; worker-src 'self'; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://kei.mt http://localhost:3000; frame-src 'self' https://challenges.cloudflare.com; worker-src 'self'; object-src 'none'; base-uri 'none'">
 <link rel="preconnect" href="https://kei.mt" crossorigin>
 <style>
 :root {
@@ -134,7 +134,10 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; m
 .modal-back { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(0, 0, 0, .4); animation: fade-in .16s ease-out; }
 .modal { width: 100%; max-width: 400px; border-radius: 28px; padding: 24px; background: var(--surface); box-shadow: var(--shadow-lg); animation: zoom-in .18s cubic-bezier(.2, .8, .3, 1); }
 .modal h2 { margin: 0 0 12px; font-size: 22px; font-weight: 400; } .modal p { color: var(--muted); word-break: break-word; margin-bottom: 0; }
-.modal select { margin-top: 16px; }
+.modal select, .modal input[type=text] { margin-top: 16px; }
+.modal.wide { max-width: 760px; }
+.editor { display: block; width: 100%; height: min(55vh, 480px); margin-top: 16px; padding: 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--text); font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; resize: vertical; tab-size: 4; white-space: pre; overflow: auto; }
+.editor:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .modal .actions { justify-content: flex-end; margin-top: 24px; }
 .modal-back.out { animation: fade-in .12s ease-in reverse forwards; pointer-events: none; } .modal-back.out .modal { animation: zoom-in .12s ease-in reverse forwards; }
 .menu { position: fixed; z-index: 300; min-width: 220px; max-width: 320px; padding: 8px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-lg); }
@@ -470,6 +473,8 @@ const ICONS = {
   archive: 'M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z',
   code: 'M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z',
   cloud: 'M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z',
+  rename: 'M18.41 5.8L17.2 4.59c-.78-.78-2.05-.78-2.83 0l-2.68 2.68L3 15.96V20h4.04l8.74-8.74 2.63-2.63c.79-.78.79-2.05 0-2.83zM6.21 18H5v-1.21l8.66-8.66 1.21 1.21L6.21 18zM11 20l4-4h6v4H11z',
+  edit: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z',
 };
 // only ever fed the fixed paths above, never file names or anything else from outside
 function icon(name, cls = '') {
@@ -538,11 +543,11 @@ function toast(text) {
 }
 
 // a styled replacement for confirm(). resolves true / false. escape or a click outside cancels. `extra` is an optional form control shown under the text
-function askConfirm(title, text, okLabel = 'Delete', extra = null, okClass = 'danger-solid') {
+function askConfirm(title, text, okLabel = 'Delete', extra = null, okClass = 'danger-solid', size = '') {
   return new Promise((resolve) => {
-    const prev = document.activeElement;
+    const prev = document.activeElement, sticky = size === 'wide';   // the editor must not close on a stray click or Escape
     const cancel = el('button', {}, 'Cancel'), ok = el('button', { class: okClass }, okLabel);
-    const back = el('div', { class: 'modal-back' }, el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    const back = el('div', { class: 'modal-back' }, el('div', { class: 'modal ' + size, role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
       el('h2', {}, title), el('p', {}, text), extra, el('div', { class: 'actions' }, cancel, ok)));
     let closed = false;
     const done = (v) => {
@@ -552,13 +557,15 @@ function askConfirm(title, text, okLabel = 'Delete', extra = null, okClass = 'da
       if (prev && prev.focus) prev.focus(); resolve(v);
     };
     const onKey = (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
-      else if (e.key === 'Tab') { e.preventDefault(); const f = [...back.querySelectorAll('select, button')], i = f.indexOf(document.activeElement); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!sticky) done(false); }
+      else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); done(true); }
+      else if (e.key === 'Tab') { e.preventDefault(); const f = [...back.querySelectorAll('select, input, textarea, button')], i = f.indexOf(document.activeElement); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
     };
     cancel.onclick = () => done(false); ok.onclick = () => done(true);
-    back.addEventListener('mousedown', (e) => { if (e.target === back) done(false); });
+    back.addEventListener('mousedown', (e) => { if (e.target === back && !sticky) done(false); });
     document.addEventListener('keydown', onKey, true);
-    document.body.append(back); cancel.focus();   // cancel is focused first, so a stray Enter never deletes anything
+    document.body.append(back);
+    (extra?.matches?.('input, textarea') ? extra : cancel).focus();   // cancel is focused for delete dialogs, so a stray Enter never deletes anything
   });
 }
 function fmt(b) { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return (i ? b.toFixed(2) : b.toFixed(0)) + ' ' + u[i]; }
@@ -818,13 +825,16 @@ async function downloadPage() {
     }
     if ('serviceWorker' in navigator) {
       try {
-        const reg = await navigator.serviceWorker.register('/sw.js'); await navigator.serviceWorker.ready;
-        const worker = reg.active; while (worker.state !== 'activated') await sleep(50);
+        await navigator.serviceWorker.register('/sw.js');
+        const worker = (await navigator.serviceWorker.ready).active;   // always the current worker, not a stale one
+        while (worker.state !== 'activated') await sleep(50);
         const { port1, port2 } = new MessageChannel(), dlId = crypto.randomUUID();
-        let credits = 0, wake = null, cancelled = false, started = false;
-        port1.onmessage = (m) => { if (m.data === 'ok') credits++; else if (m.data === 'cancel') cancelled = true; wake?.(); };
+        let credits = 0, wake = null, cancelled = false, started = false, onReady;
+        const ready = new Promise((r) => { onReady = r; });
+        port1.onmessage = (m) => { if (m.data === 'ready') onReady(); else if (m.data === 'ok') credits++; else if (m.data === 'cancel') cancelled = true; wake?.(); };
         worker.postMessage({ id: dlId, name: info.name, size: info.size, port: port2 }, [port2]);
-        const a = el('a', { href: `/_dl/${dlId}` }); document.body.append(a); a.click(); a.remove();
+        await Promise.race([ready, sleep(3000).then(() => { throw new Error('service worker did not answer'); })]);   // no answer: use the memory fallback
+        const frame = el('iframe', { src: `/_dl/${dlId}`, hidden: '' }); document.body.append(frame); setTimeout(() => frame.remove(), 60000);   // an iframe, so a failure can never navigate the page away
         return {
           async write(b) {
             const t0 = Date.now();
@@ -966,6 +976,42 @@ async function dashboardPage() {
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const byName = (a, b) => (a.bad - b.bad) || collator.compare(a.name, b.name) || (a.f.id < b.f.id ? -1 : 1);   // names that failed to decrypt go last
 
+  // --- editing text files: decrypt, edit, upload as a new file (new id + fresh key, never reuse a key), then delete the old one ---
+  const MAX_EDIT = 2 * 1024 ** 2;
+  const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|xml|ya?ml|toml|ini|cfg|conf|log|html?|css|m?js|jsx?|tsx?|py|rb|php|java|c|h|cpp|go|rs|sh|sql|svg|tex)$/i;
+  const editable = (it) => !!it.key && !it.bad && it.f.size <= MAX_EDIT && (/^text\/|json|xml|javascript/.test(it.type) || TEXT_EXT.test(it.name));
+  const expiryFor = (iso) => {   // nearest allowed option that is at least as long as what is left
+    if (!iso) return 'never';
+    const left = new Date(iso) - Date.now(), unit = { h: 3600e3, d: 86400e3 };
+    const opts = cfg.userExpiry.filter((k) => k !== 'never').map((k) => [k, parseInt(k) * unit[k.slice(-1)]]).sort((a, b) => a[1] - b[1]);
+    return (opts.find(([, ms]) => ms >= left) || opts[opts.length - 1])[0];
+  };
+  async function readText(it) {
+    const { f, key } = it, m = await api('file_meta', { query: `&id=${f.id}` }), keys = await fileKeys(key), ENC = m.chunkSize + TAG;
+    const res = await fetch(`${API}?action=file_blob&id=${f.id}`, { credentials: 'include' });
+    if (!res.ok) throw new Error(`Server returned ${res.status}`);
+    const buf = new Uint8Array(await res.arrayBuffer()), parts = [];
+    for (let i = 0; i < m.chunks; i++) parts.push(await decryptChunk(keys.data, i, i === m.chunks - 1, buf.subarray(i * ENC, (i + 1) * ENC)));
+    const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+    try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(all); }
+    catch { throw new Error('This file is not valid UTF-8 text, so it cannot be edited here.'); }
+  }
+  async function saveEdited(it, text) {
+    const { f, key: oldKey } = it, bytes = enc.encode(text), fileKey = newFileKey(), keys = await fileKeys(fileKey);
+    const oldMeta = await decryptMeta((await fileKeys(oldKey)).meta, f.encMeta);
+    const r = await api('upload_create', { body: { size: bytes.length, expiry: expiryFor(f.expiresAt), public: f.isPublic, turnstile: '',
+      encMeta: await encryptMeta(keys.meta, { ...oldMeta, size: bytes.length }), wrappedKey: await wrapFileKey(master, fileKey) } });
+    const ch = r.chunkSize, total = chunkCount(bytes.length, ch);
+    for (let n = 0; n < total; n++) {
+      const ct = await encryptChunk(keys.data, n, n === total - 1, bytes.subarray(n * ch, Math.min(n * ch + ch, bytes.length)));
+      const res = await fetch(`${API}?action=upload_chunk&id=${r.id}&n=${n}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Token': r.uploadToken }, body: ct });
+      if (!res.ok) { let m = 'Upload failed'; try { m = (await res.json()).error || m; } catch { /* */ } throw new Error(m); }
+    }
+    await api('upload_finish', { body: {}, query: `&id=${r.id}`, headers: { 'X-Upload-Token': r.uploadToken } });
+    try { await api('file_delete', { body: { id: f.id } }); }
+    catch { throw new Error('Saved the new version, but could not delete the old one. Delete it manually.'); }
+  }
+
   function stats() {
     const total = items.reduce((s, it) => s + it.f.size, 0), n = items.length;
     $('dash-sub').textContent = `${n} file${n === 1 ? '' : 's'}, ${fmt(total)} stored. No storage limit. File names are encrypted, the server can't read them.`;
@@ -975,9 +1021,9 @@ async function dashboardPage() {
     const { files } = await api('files');
     // decrypt all the names at once instead of one after another
     items = await Promise.all(files.map(async (f) => {
-      let name = '(could not decrypt)', key = null, bad = true;
-      try { key = await unwrapFileKey(master, f.wrappedKey); name = (await decryptMeta((await fileKeys(key)).meta, f.encMeta)).name; bad = false; } catch { /* leave placeholder */ }
-      return { f, name, key, bad };
+      let name = '(could not decrypt)', type = '', key = null, bad = true;
+      try { key = await unwrapFileKey(master, f.wrappedKey); const m = await decryptMeta((await fileKeys(key)).meta, f.encMeta); name = m.name; type = m.type || ''; bad = false; } catch { /* leave placeholder */ }
+      return { f, name, type, key, bad };
     }));
     items.sort(byName); loaded = true;
     stats(); render();
@@ -1032,10 +1078,35 @@ async function dashboardPage() {
       if (!(await askConfirm('Delete file?', `"${name}" will be deleted permanently. This cannot be undone.`))) return;
       try { await api('file_delete', { body: { id: f.id } }); items = items.filter((i) => i !== it); stats(); render(); toast('File deleted'); } catch (e) { toast(e.message); }
     };
+    const rename = async () => {
+      const input = el('input', { type: 'text', 'aria-label': 'New name', autocomplete: 'off', spellcheck: 'false', maxlength: '255' });
+      input.value = name;
+      const dot = name.lastIndexOf('.'); setTimeout(() => input.setSelectionRange(0, dot > 0 ? dot : name.length), 0);   // select the name, not the extension
+      if (!(await askConfirm('Rename file', 'Share links keep working, only the name changes.', 'Rename', input, 'primary'))) return;
+      const next = input.value.trim();
+      if (!next || next === name) return;
+      if (/[\\/\0]/.test(next)) return toast('A file name cannot contain / or \\');
+      try {
+        const keys = await fileKeys(key), meta = await decryptMeta(keys.meta, f.encMeta);
+        const encMeta = await encryptMeta(keys.meta, { ...meta, name: next });
+        await api('file_update', { body: { id: f.id, encMeta } });
+        f.encMeta = encMeta; it.name = next; items.sort(byName); render(); toast('Renamed');
+      } catch (e) { toast(e.message); }
+    };
+    const edit = async () => {
+      let text;
+      try { toast('Opening...'); text = await readText(it); } catch (e) { return toast(e.message); }
+      const ta = el('textarea', { class: 'editor', spellcheck: 'false', 'aria-label': `Contents of ${name}` }); ta.value = text;
+      if (!(await askConfirm(`Edit ${name}`, 'Saving uploads the edited file as a new copy and deletes the old one. Sharing and expiry carry over, but the share link changes.', 'Save', ta, 'primary', 'wide'))) return;
+      if (ta.value === text) return toast('No changes');
+      try { toast('Saving...'); await saveEdited(it, ta.value); await load(); toast('Saved. The old link no longer works.'); } catch (e) { toast(e.message); }
+    };
     const menuItems = () => [
       key && { icon: 'download', label: 'Download', run: () => { location.href = link; } },
       key && { icon: 'link', label: f.isPublic ? 'Copy link' : 'Share and copy link', run: share },
       f.isPublic && { icon: 'lock', label: 'Stop sharing', run: stopSharing },
+      key && { icon: 'rename', label: 'Rename...', run: rename },
+      editable(it) && { icon: 'edit', label: 'Edit...', run: edit },
       { icon: 'clock', label: 'Change expiry...', run: expiry }, '-',
       { icon: 'trash', label: 'Delete', danger: true, run: del },
     ];
