@@ -826,28 +826,38 @@ async function downloadPage() {
     if ('serviceWorker' in navigator) {
       try {
         await navigator.serviceWorker.register('/sw.js');
-        const worker = (await navigator.serviceWorker.ready).active;   // always the current worker, not a stale one
-        while (worker.state !== 'activated') await sleep(50);
-        const { port1, port2 } = new MessageChannel(), dlId = crypto.randomUUID();
-        let credits = 0, wake = null, cancelled = false, started = false, onReady;
-        const ready = new Promise((r) => { onReady = r; });
-        port1.onmessage = (m) => { if (m.data === 'ready') onReady(); else if (m.data === 'ok') credits++; else if (m.data === 'cancel') cancelled = true; wake?.(); };
-        worker.postMessage({ id: dlId, name: info.name, size: info.size, port: port2 }, [port2]);
-        await Promise.race([ready, sleep(3000).then(() => { throw new Error('service worker did not answer'); })]);   // no answer: use the memory fallback
-        const frame = el('iframe', { src: `/_dl/${dlId}`, hidden: '' }); document.body.append(frame); setTimeout(() => frame.remove(), 60000);   // an iframe, so a failure can never navigate the page away
-        return {
-          async write(b) {
-            const t0 = Date.now();
-            while (credits === 0 && !cancelled) {
-              await new Promise((r) => { wake = r; setTimeout(r, 1000); });
-              if (!started && Date.now() - t0 > 20000) throw Object.assign(new Error('The browser did not start the download. Reload the page and try again.'), { fatal: true });
-            }
-            started = true;
-            if (cancelled) throw Object.assign(new Error('Download was cancelled.'), { fatal: true });
-            credits--; port1.postMessage(b, [b.buffer]);
-          },
-          close: async () => port1.postMessage(null), abort: async () => port1.postMessage('abort'),
-        };
+        // if the worker was replaced in the meantime it has forgotten the download and answers with an "expired" page. we notice that and simply start again (up to 3 times)
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const worker = (await navigator.serviceWorker.ready).active;   // read again every time, the worker can be replaced between attempts
+          while (worker.state !== 'activated') await sleep(50);
+          const { port1, port2 } = new MessageChannel(), dlId = crypto.randomUUID();
+          let credits = 0, wake = null, cancelled = false, started = false, onReady;
+          const ready = new Promise((r) => { onReady = r; });
+          port1.onmessage = (m) => { if (m.data === 'ready') onReady(); else if (m.data === 'ok') credits++; else if (m.data === 'cancel') cancelled = true; wake?.(); };
+          worker.postMessage({ id: dlId, name: info.name, size: info.size, port: port2 }, [port2]);
+          await Promise.race([ready, sleep(3000).then(() => { throw new Error('service worker did not answer'); })]);   // no answer: use the memory fallback
+          const frame = el('iframe', { src: `/_dl/${dlId}`, hidden: '' });   // an iframe, so a failure can never navigate the page away
+          const gone = await new Promise((resolve) => {
+            const t = setTimeout(() => resolve(false), 1000);   // a real download never fires "load", so no answer within a second means it started
+            frame.onload = () => { try { if (frame.contentDocument.body.textContent.includes('download expired')) { clearTimeout(t); resolve(true); } } catch { /* */ } };
+            document.body.append(frame);
+          });
+          setTimeout(() => frame.remove(), gone ? 0 : 60000);
+          if (gone) { port1.postMessage('abort'); await sleep(250); continue; }
+          return {
+            async write(b) {
+              const t0 = Date.now();
+              while (credits === 0 && !cancelled) {
+                await new Promise((r) => { wake = r; setTimeout(r, 1000); });
+                if (!started && Date.now() - t0 > 20000) throw Object.assign(new Error('The browser did not start the download. Reload the page and try again.'), { fatal: true });
+              }
+              started = true;
+              if (cancelled) throw Object.assign(new Error('Download was cancelled.'), { fatal: true });
+              credits--; port1.postMessage(b, [b.buffer]);
+            },
+            close: async () => port1.postMessage(null), abort: async () => port1.postMessage('abort'),
+          };
+        }
       } catch { /* fall back to memory */ }
     }
     const parts = [];
